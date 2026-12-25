@@ -23,10 +23,12 @@ from .const import (
     CONF_GEMTEKS_BASE_URL,
     CONF_IOT_ENDPOINT,
     CONF_PASSWORD,
+    CONF_SHADOW_COMMAND_SECTION,
     CONF_THING_NAME,
     CONF_USERNAME,
     GEMTEKS_BASE_URL,
     IOT_ENDPOINT,
+    SHADOW_COMMAND_SECTION_REPORTED,
 )
 from .coordinator import ZephyrCoordinator
 
@@ -74,6 +76,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> bo
         cognito_identity_pool_id=entry.options.get(
             CONF_COGNITO_IDENTITY_POOL_ID, COGNITO_IDENTITY_POOL_ID
         ),
+        shadow_command_section=entry.options.get(
+            CONF_SHADOW_COMMAND_SECTION, SHADOW_COMMAND_SECTION_REPORTED
+        ),
     )
 
     try:
@@ -87,6 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> bo
 
     coordinator = ZephyrCoordinator(
         hass=hass,
+        config_entry=entry,
         client=client,
         thing_name=entry.data[CONF_THING_NAME],
     )
@@ -103,4 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> bo
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> bool:
     """Unload a config entry (Silver: config-entry-unloading)."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await hass.async_add_executor_job(entry.runtime_data.client.close)
+    return unloaded
