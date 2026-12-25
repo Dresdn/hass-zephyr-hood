@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass
-import datetime
+import datetime as dt
 import json
 import logging
 import ssl
@@ -192,7 +192,7 @@ class ZephyrClient:
         )
         self._id_token: str | None = None
         self._aws_creds: dict[str, str] | None = None
-        self._token_expiry: datetime.datetime | None = None
+        self._token_expiry: dt.datetime | None = None
         self._session_cache: niquests.Session | None = None
         self._auth_lock = threading.Lock()
         self._session_lock = threading.Lock()
@@ -485,11 +485,11 @@ class ZephyrClient:
     def _ensure_authenticated(self) -> None:
         """Re-authenticate if tokens are absent or within 5 minutes of expiry."""
         # Fast path: skip lock acquisition when credentials are valid
-        now = datetime.datetime.now(tz=datetime.UTC)
+        now = dt.datetime.now(tz=dt.UTC)
         if self._id_token and self._aws_creds:
             expiring_soon = (
                 self._token_expiry is not None
-                and now >= self._token_expiry - datetime.timedelta(minutes=5)
+                and now >= self._token_expiry - dt.timedelta(minutes=5)
             )
             if not expiring_soon:
                 return
@@ -497,10 +497,10 @@ class ZephyrClient:
         # Slow path: acquire lock and recheck before making network calls so
         # concurrent callers don't each trigger a full re-auth round-trip
         with self._auth_lock:
-            now = datetime.datetime.now(tz=datetime.UTC)
+            now = dt.datetime.now(tz=dt.UTC)
             expiring_soon = (
                 self._token_expiry is not None
-                and now >= self._token_expiry - datetime.timedelta(minutes=5)
+                and now >= self._token_expiry - dt.timedelta(minutes=5)
             )
             if self._id_token and self._aws_creds and not expiring_soon:
                 return
