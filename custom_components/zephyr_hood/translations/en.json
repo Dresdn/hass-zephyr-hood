@@ -73,6 +73,9 @@
           "shadow_command_section": "Shadow command section used to send device commands (reported or desired). Only change if your device does not respond to the default."
         }
       }
+    },
+    "error": {
+      "https_required": "The Gemteks API base URL must start with https:// because your sign-in token is sent to it."
     }
   },
   "entity": {

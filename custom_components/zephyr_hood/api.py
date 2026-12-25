@@ -14,6 +14,7 @@ import logging
 import ssl
 import threading
 from typing import Any
+from urllib.parse import urlsplit
 import uuid
 
 from awscrt import auth, io, mqtt
@@ -23,6 +24,7 @@ import botocore.exceptions
 import niquests
 from niquests.adapters import HTTPAdapter
 from pycognito import Cognito
+from pycognito.exceptions import ForceChangePasswordException, MFAChallengeException
 
 from .const import (
     AWS_REGION,
@@ -59,6 +61,52 @@ class ZephyrConnectionError(Exception):
 
 class ZephyrApiError(Exception):
     """Raised when an API call returns an unexpected error."""
+
+
+# Cognito error codes that mean the stored credentials themselves are wrong
+# or unusable.  Everything else (throttling, 5xx, dropped connections, TLS
+# hiccups) is transient and must NOT be reported as an authentication
+# failure: Home Assistant reacts to an auth failure by starting a reauth flow
+# and pausing polling until the user re-enters their password.
+_COGNITO_AUTH_ERROR_CODES = frozenset(
+    {
+        "NotAuthorizedException",
+        "PasswordResetRequiredException",
+        "UserNotConfirmedException",
+        "UserNotFoundException",
+    }
+)
+
+# Sign-in challenges that cannot be completed without the user.
+_COGNITO_INTERACTIVE_ERRORS = (ForceChangePasswordException, MFAChallengeException)
+
+
+def is_https_url(url: str) -> bool:
+    """Return True if ``url`` is an absolute ``https://`` URL."""
+    parts = urlsplit(url)
+    return parts.scheme == "https" and bool(parts.netloc)
+
+
+def _classify_cognito_error(
+    err: Exception, action: str
+) -> ZephyrAuthError | ZephyrConnectionError:
+    """Map an exception raised while talking to Cognito onto our own types.
+
+    Only failures that Cognito explicitly attributes to the credentials become
+    ``ZephyrAuthError``.  Anything else is treated as a temporary problem so
+    Home Assistant retries instead of asking for the password again.
+    """
+    if isinstance(err, _COGNITO_INTERACTIVE_ERRORS):
+        return ZephyrAuthError(
+            f"{action} needs an interactive step in the Zephyr app "
+            f"({type(err).__name__})"
+        )
+    if isinstance(err, botocore.exceptions.ClientError):
+        code = err.response.get("Error", {}).get("Code", "Unknown")
+        if code in _COGNITO_AUTH_ERROR_CODES:
+            return ZephyrAuthError(f"{action} was rejected ({code}): {err}")
+        return ZephyrConnectionError(f"{action} failed ({code}): {err}")
+    return ZephyrConnectionError(f"{action} failed ({type(err).__name__}): {err}")
 
 
 class _LaxSSLAdapter(HTTPAdapter):
@@ -126,6 +174,9 @@ class ZephyrClient:
             raise ValueError(
                 f"Unsupported shadow command section: {shadow_command_section}"
             )
+        if not is_https_url(gemteks_base_url):
+            # The Cognito ID token is sent to this URL on every request.
+            raise ValueError("Gemteks API base URL must be an https:// URL")
         self._username = username
         self._password = password
         self._iot_endpoint = iot_endpoint
@@ -191,10 +242,11 @@ class ZephyrClient:
         timestamp is stored for proactive renewal by ``_ensure_authenticated``.
 
         Raises:
-            ZephyrConnectionError: If a network error prevents reaching
-                the Cognito or STS endpoints (triggers ConfigEntryNotReady).
-            ZephyrAuthError: If the credentials are invalid or the STS
-                exchange fails for a non-network reason.
+            ZephyrAuthError: If Cognito rejects the credentials or the
+                sign-in needs an interactive step (triggers reauth).
+            ZephyrConnectionError: For every other failure, including
+                network errors, throttling and Cognito service errors
+                (triggers a retry, never a reauth).
         """
         try:
             cognito = Cognito(
@@ -206,18 +258,8 @@ class ZephyrClient:
             )
             cognito.authenticate(password=self._password)
             self._id_token = cognito.id_token
-        except (
-            botocore.exceptions.EndpointConnectionError,
-            botocore.exceptions.ConnectTimeoutError,
-            botocore.exceptions.ReadTimeoutError,
-        ) as err:
-            raise ZephyrConnectionError(
-                f"Network error connecting to Cognito for {self._username}: {err}"
-            ) from err
         except Exception as err:
-            raise ZephyrAuthError(
-                f"Authentication failed for {self._username}: {err}"
-            ) from err
+            raise _classify_cognito_error(err, "Zephyr account sign-in") from err
 
         try:
             ident = boto3.client("cognito-identity", region_name=AWS_REGION)
@@ -237,16 +279,8 @@ class ZephyrClient:
             # boto3 returns a timezone-aware datetime; store it so we can
             # proactively refresh before it expires.
             self._token_expiry = creds.get("Expiration")
-        except (
-            botocore.exceptions.EndpointConnectionError,
-            botocore.exceptions.ConnectTimeoutError,
-            botocore.exceptions.ReadTimeoutError,
-        ) as err:
-            raise ZephyrConnectionError(
-                f"Network error obtaining AWS credentials: {err}"
-            ) from err
         except Exception as err:
-            raise ZephyrAuthError(f"Failed to obtain AWS credentials: {err}") from err
+            raise _classify_cognito_error(err, "AWS credential exchange") from err
 
     # ------------------------------------------------------------------
     # Device discovery

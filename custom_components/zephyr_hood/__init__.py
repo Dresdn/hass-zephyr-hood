@@ -102,7 +102,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> bo
 
     # Store runtime data (Gold: runtime-data)
     entry.runtime_data = ZephyrData(client=client, coordinator=coordinator)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -114,11 +113,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZephyrConfigEntry) -> b
     if unloaded:
         await hass.async_add_executor_job(entry.runtime_data.client.close)
     return unloaded
-
-
-async def _async_update_listener(
-    hass: HomeAssistant,
-    entry: ZephyrConfigEntry,
-) -> None:
-    """Reload the config entry when options change."""
-    await hass.config_entries.async_reload(entry.entry_id)

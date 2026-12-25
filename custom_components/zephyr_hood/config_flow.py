@@ -11,11 +11,17 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.core import callback
 
-from .api import ZephyrApiError, ZephyrAuthError, ZephyrClient, ZephyrConnectionError
+from .api import (
+    ZephyrApiError,
+    ZephyrAuthError,
+    ZephyrClient,
+    ZephyrConnectionError,
+    is_https_url,
+)
 from .const import (
     COGNITO_APP_CLIENT_ID,
     COGNITO_APP_CLIENT_SECRET,
@@ -239,19 +245,30 @@ class ZephyrConfigFlow(ConfigFlow, domain=DOMAIN):
         return ZephyrOptionsFlow()
 
 
-class ZephyrOptionsFlow(OptionsFlow):
-    """Handle options for Zephyr Range Hood."""
+class ZephyrOptionsFlow(OptionsFlowWithReload):
+    """Handle options for Zephyr Range Hood.
+
+    ``OptionsFlowWithReload`` reloads the config entry when the options
+    change, so the integration must not register its own update listener.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage backend override options."""
-        if user_input is not None:
-            return self.async_create_entry(data=user_input)
+        errors: dict[str, str] = {}
 
-        opts = self.config_entry.options
+        if user_input is not None:
+            # The Cognito ID token is sent to this URL as a bearer credential,
+            # so it must never travel over plain HTTP.
+            if is_https_url(user_input[CONF_GEMTEKS_BASE_URL]):
+                return self.async_create_entry(data=user_input)
+            errors[CONF_GEMTEKS_BASE_URL] = "https_required"
+
+        opts = user_input or self.config_entry.options
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=vol.Schema(
                 {
                     vol.Required(
