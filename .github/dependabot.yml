@@ -11,5 +11,6 @@ updates:
     schedule:
       interval: "weekly"
     ignore:
-      # homeassistant version should match the homeassistant key in hacs.json
+      # homeassistant is pinned by pytest-homeassistant-custom-component and
+      # moves only when that package is bumped
       - dependency-name: "homeassistant"
