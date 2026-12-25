@@ -39,3 +39,29 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Run tests
         run: uv run pytest -q
+
+  pytest-min:
+    name: "Pytest (minimum Home Assistant)"
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        uses: astral-sh/setup-uv@0c5e2b8115b80b4c7c5ddf6ffdd634974642d182 # v5.4.1
+      # The lock file tracks a recent Home Assistant. This job installs the
+      # minimum supported release from hacs.json, plus the integration's own
+      # requirements from manifest.json, without the lock file.
+      - name: Install minimum supported Home Assistant
+        run: |
+          min_ha="$(jq -r '.homeassistant' hacs.json)"
+          jq -r '.requirements[]' custom_components/zephyr_hood/manifest.json > "$RUNNER_TEMP/requirements.txt"
+          uv venv
+          uv pip install \
+            "homeassistant==${min_ha}" \
+            pytest-homeassistant-custom-component \
+            -r "$RUNNER_TEMP/requirements.txt"
+      - name: Run tests
+        run: .venv/bin/python -m pytest -q
